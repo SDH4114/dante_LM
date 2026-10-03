@@ -41,7 +41,7 @@ def main():
 
     train_model(model, loader, optimizer, vocab_size, device, epochs=3)
     checkpoint = {
-        "model_state_dict": model.state_dict(),
+        "model_suv run python train_model.pytate_dict": model.state_dict(),
         "vocab_size": vocab_size,
         "context_size": context_size,
         "d_model": 64,
@@ -49,8 +49,8 @@ def main():
         "n_layers": 4
     }
 
-    torch.save(checkpoint, "checkpoints/dante_v0.pt")
-    print("Model saved: checkpoints/dante_v0.pt")
+    torch.save(checkpoint, "checkpoints/dante_v1.pt")
+    print("Model saved: checkpoints/dante_v1.pt")
 
 
 if __name__ == "__main__":
