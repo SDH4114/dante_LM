@@ -1,7 +1,7 @@
-def build_token_stream(ds, merges, special_tokens, encode, max_docs=100):
+def build_token_stream(samples, merges, special_tokens, encode):
     tokens = []
 
-    for sample in ds.take(max_docs):
+    for sample in samples:
         document_tokens = encode(sample["text"], merges, special_tokens)
         tokens.extend(document_tokens)
 
