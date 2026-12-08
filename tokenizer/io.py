@@ -24,3 +24,15 @@ def load_tokenizer(path):
     special_tokens = data["special_tokens"]
 
     return merges, special_tokens
+
+
+def load_fast_tokenizer(path):
+    # Rust-токенизатор (dante_tokenizer). Правило нарезки текста (pattern) берём
+    # из самого файла: у v1 оно своё, у v0 в файле его нет — тогда старое правило.
+    import dante_tokenizer
+    from tokenizer.pretokenizer import PATTERN_V0
+
+    with open(path, "r", encoding="utf-8") as file:
+        pattern = json.load(file).get("pattern", PATTERN_V0)
+
+    return dante_tokenizer.Tokenizer.from_file(path, pattern)

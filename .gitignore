@@ -7,3 +7,7 @@ venv/
 
 data/cache
 datasets/cache
+
+# Rust build, results of data prep
+dante_tokenizer/target/
+data/bin/

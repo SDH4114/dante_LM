@@ -67,13 +67,13 @@ def main():
     optimizer = torch.optim.AdamW(model.parameters(), lr=0.001)
 
     for x, y in loader:
-        loss = train_step(model, x, y, optimizer, vocab_size)
+        loss, _ = train_step(model, x, y, optimizer, vocab_size)  # train_step теперь возвращает (loss, grad_norm)
 
         print("Loss:", loss)
 
         for epoch in range(20):
             for x, y in loader:
-                loss = train_step(model, x, y, optimizer, vocab_size)
+                loss, _ = train_step(model, x, y, optimizer, vocab_size)
 
             print("Epoch:", epoch, "Loss:", loss)
 

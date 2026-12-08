@@ -1,0 +1,13 @@
+{
+  "loss": 4.1948,
+  "perplexity": 66.34,
+  "bits_per_byte": 3.0238,
+  "tokens": 140828,
+  "bytes": 281858,
+  "bytes_per_token": 2.0,
+  "checkpoint": "checkpoints/v0/dante_v0_val.pt",
+  "val_docs": 50,
+  "device": "mps",
+  "seconds": 5.1,
+  "date": "2026-12-08 09:02"
+}
