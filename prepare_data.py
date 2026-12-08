@@ -1,18 +1,28 @@
 """
-prepare_data.py — tokenize the dataset ONCE and save it to disk.
+prepare_data.py — tokenize a MIX of datasets ONCE and save it to disk.
 
 Why: tokenizing millions of documents on every training run would take hours.
 Instead we do what big projects (nanoGPT and others) do:
   1) turn all text into one long tape of token ids, once;
   2) save it as raw uint16 numbers (2 bytes per token) in a .bin file;
-  3) during training, read the needed pieces straight from disk with np.memmap,
+  3) during training, read random pieces straight from disk with np.memmap,
      without loading the whole file into memory.
 
 uint16 holds numbers from 0 to 65,535 — exactly the 65,536-token vocabulary.
-With uint32 the file would be twice as big.
+
+The mix: each source gets a share of the total megabytes of text.
+Training takes RANDOM windows from train.bin, so the order of sources inside
+the file does not matter — every batch is already mixed.
+
+For each source we also save a fixed validation set:
+  data/val/<source>.json  — raw texts, for eval.py --lang <source> (not for English:
+                            eval.py uses data/val_texts.json there, the v0 comparison set)
+  <out>/val.bin           — all val texts together, for the val loss during training
 
 Needs the Rust tokenizer: uv pip install ./dante_tokenizer
-Run: uv run python prepare_data.py --docs 200000
+Run:
+  uv run python prepare_data.py --out data/bin_mix --mb 2000 --mix en=0.6,ru=0.2,code=0.15,math=0.05
+  uv run python prepare_data.py --out data/bin_en --mb 950 --mix en=1          # English only
 """
 import argparse
 import json
@@ -21,59 +31,124 @@ from pathlib import Path
 
 import numpy as np
 
-from dante.data import VAL_DOCS, VAL_SKIP, load_fineweb
+from dante.data import VAL_DOCS, VAL_SKIP
 from tokenizer.io import load_fast_tokenizer
 
 BATCH = 256  # how many documents to tokenize at a time
+VAL_DIR = Path("data/val")
+
+# Where every source comes from. "skip": how many documents to skip at the start.
+# For English we skip past the docs used by data/val_texts.json (the v0 comparison set).
+# Code is Python only for now (codeparrot-clean is a Python dataset).
+SOURCES = {
+    "en":   {"path": "HuggingFaceFW/fineweb-edu", "name": "sample-10BT", "field": "text", "skip": VAL_SKIP + VAL_DOCS + 50},
+    "ru":   {"path": "HuggingFaceFW/fineweb-2", "name": "rus_Cyrl", "field": "text", "skip": 0},
+    "code": {"path": "codeparrot/codeparrot-clean", "name": None, "field": "content", "skip": 0},
+    "math": {"path": "HuggingFaceTB/finemath", "name": "finemath-4plus", "field": "text", "skip": 0},
+}
 
 
-def write_split(out_dir, name, texts, tok):
-    path = out_dir / f"{name}.bin"
-    n_tokens = 0
-    # Write in chunks so we never hold the whole tokenized dataset in memory
-    with open(path, "wb") as f:
-        for i in range(0, len(texts), BATCH):
-            for ids in tok.encode_batch(texts[i:i + BATCH]):  # Rust, on all CPU cores
-                arr = np.array(ids, dtype=np.uint16)
-                arr.tofile(f)
-                n_tokens += len(arr)
-    return n_tokens
+def parse_mix(text):
+    # "en=0.6,ru=0.2" -> {"en": 0.6, "ru": 0.2}, shares are normalized to sum to 1
+    mix = {}
+    for part in text.split(","):
+        name, share = part.split("=")
+        if name not in SOURCES:
+            raise SystemExit(f"Unknown source '{name}'. Known: {', '.join(SOURCES)}")
+        mix[name] = float(share)
+    total = sum(mix.values())
+    return {name: share / total for name, share in mix.items()}
+
+
+def stream_texts(source):
+    # streaming=True: documents come one by one, nothing is downloaded in full
+    from datasets import load_dataset
+    cfg = SOURCES[source]
+    ds = load_dataset(cfg["path"], name=cfg["name"], split="train", streaming=True)
+    for sample in ds.skip(cfg["skip"]):
+        text = sample[cfg["field"]]
+        if text:
+            yield text
+
+
+def write_tokens(f, texts, tok):
+    # Tokenize a batch in Rust (all CPU cores) and append the ids to an open .bin file
+    n = 0
+    for ids in tok.encode_batch(texts):  # with <BOS> and <EOS> around every document
+        arr = np.array(ids, dtype=np.uint16)
+        arr.tofile(f)
+        n += len(arr)
+    return n
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--docs", type=int, default=200_000, help="how many documents to take")
-    parser.add_argument("--val-docs", type=int, default=50)
-    # Skip past the documents eval.py uses (VAL_SKIP .. VAL_SKIP + VAL_DOCS), so we never train on them
-    parser.add_argument("--skip", type=int, default=VAL_SKIP + VAL_DOCS + 50)
+    parser.add_argument("--out", required=True, help="folder for train.bin, val.bin, meta.json")
+    parser.add_argument("--mb", type=float, default=2000, help="total megabytes of TRAIN text")
+    parser.add_argument("--mix", default="en=0.6,ru=0.2,code=0.15,math=0.05")
+    parser.add_argument("--val-docs", type=int, default=50, help="validation documents per source")
     parser.add_argument("--tokenizer", default="tokenizer/tokenizer.json")
-    parser.add_argument("--out", default="data/bin_v1", help="folder for train.bin, val.bin, meta.json")
     args = parser.parse_args()
 
     out_dir = Path(args.out)
     if (out_dir / "train.bin").exists():
         raise SystemExit(f"{out_dir}/train.bin already exists — pick another --out folder")
     out_dir.mkdir(parents=True, exist_ok=True)
+    VAL_DIR.mkdir(parents=True, exist_ok=True)
+
     tok = load_fast_tokenizer(args.tokenizer)
+    mix = parse_mix(args.mix)
+    report = {}
+    start_all = time.time()
 
-    start = time.time()
-    texts = [s["text"] for s in load_fineweb().skip(args.skip).take(args.docs + args.val_docs)]
-    print(f"Downloaded {len(texts)} documents in {time.time() - start:.0f}s")
+    with open(out_dir / "train.bin", "wb") as train_f, open(out_dir / "val.bin", "wb") as val_f:
+        for source, share in mix.items():
+            start = time.time()
+            texts = stream_texts(source)
 
-    start = time.time()
-    val_texts, train_texts = texts[:args.val_docs], texts[args.val_docs:]
-    n_val = write_split(out_dir, "val", val_texts, tok)
-    n_train = write_split(out_dir, "train", train_texts, tok)
-    print(f"Tokenized in {time.time() - start:.1f}s: train {n_train} tokens, val {n_val}")
+            # 1. Validation: the first val_docs documents. Saved as raw text too,
+            #    so eval.py --lang <source> can measure bits-per-byte on them.
+            val_texts = [next(texts) for _ in range(args.val_docs)]
+            # English is evaluated on data/val_texts.json (the v0 comparison set), so no file for it.
+            val_path = VAL_DIR / f"{source}.json"
+            if source != "en" and not val_path.exists():  # never overwrite: old results must stay comparable
+                val_path.write_text(json.dumps(val_texts, ensure_ascii=False), encoding="utf-8")
+            val_tokens = write_tokens(val_f, val_texts, tok)
+            val_bytes = sum(len(t.encode("utf-8")) for t in val_texts)
 
-    # Bytes of text are needed to turn loss per token into bits-per-byte
-    val_bytes = sum(len(t.encode("utf-8")) for t in val_texts)
-    train_bytes = sum(len(t.encode("utf-8")) for t in train_texts)
+            # 2. Training: the next documents, until this source has its share of bytes
+            target = args.mb * 1e6 * share
+            train_tokens, train_bytes, docs, batch = 0, 0, 0, []
+            for text in texts:
+                batch.append(text)
+                train_bytes += len(text.encode("utf-8"))
+                docs += 1
+                if len(batch) == BATCH:
+                    train_tokens += write_tokens(train_f, batch, tok)
+                    batch = []
+                if train_bytes >= target:
+                    break
+            if batch:
+                train_tokens += write_tokens(train_f, batch, tok)
 
-    # meta.json — the dataset's "passport": what it was made from and how
-    meta = {"tokenizer": args.tokenizer, "dtype": "uint16", "train_tokens": n_train, "val_tokens": n_val, "train_bytes": train_bytes, "val_bytes": val_bytes, "docs": args.docs, "val_docs": args.val_docs, "skip": args.skip, "source": "HuggingFaceFW/fineweb-edu sample-10BT", "created": time.strftime("%Y-%m-%d %H:%M")}
+            report[source] = {"share": round(share, 3), "docs": docs, "train_mb": round(train_bytes / 1e6, 1), "train_tokens": train_tokens, "val_tokens": val_tokens, "val_bytes": val_bytes}
+            print(f"{source:5} {docs:8d} docs, {train_bytes / 1e6:7.1f} MB, {train_tokens / 1e6:6.1f}M tokens, {time.time() - start:.0f}s")
+
+    total = lambda key: sum(r[key] for r in report.values())
+    # meta.json — the dataset's "passport". train.py reads val_bytes / val_tokens from it
+    # to turn loss into bits-per-byte.
+    meta = {
+        "tokenizer": args.tokenizer,
+        "dtype": "uint16",
+        "mix": args.mix,
+        "train_tokens": total("train_tokens"),
+        "val_tokens": total("val_tokens"),
+        "val_bytes": total("val_bytes"),
+        "sources": report,
+        "created": time.strftime("%Y-%m-%d %H:%M"),
+    }
     (out_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print("Done:", out_dir)
+    print(f"Done in {time.time() - start_all:.0f}s: {meta['train_tokens'] / 1e6:.1f}M train tokens -> {out_dir}")
 
 
 if __name__ == "__main__":

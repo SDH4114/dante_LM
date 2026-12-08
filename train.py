@@ -1,12 +1,13 @@
 """
 train.py — train Dante (run R0 and beyond).
 
-Prepare the data first:
-  uv run python prepare_data.py --docs 200000
+Prepare the data first (see prepare_data.py):
+  uv run python prepare_data.py --out data/bin_mix --mb 2000
 
 Run:
-  uv run python train.py --run r0 --steps 6000
-  uv run python train.py --run r0 --steps 6000 --resume     # continue an interrupted run
+  uv run python train.py --run r0 --steps 6000                         # English data (data/bin_v1)
+  uv run python train.py --run r1 --steps 6000 --data data/bin_mix     # mixed data
+  uv run python train.py --run r0 --steps 6000 --resume                # continue an interrupted run
 
 What happens in one step:
   1. take micro_batch random pieces of context_size tokens from train.bin;

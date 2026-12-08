@@ -9,10 +9,14 @@ The main number is bits_per_byte: it does not depend on the tokenizer, so v0
 
 Run: uv run python eval.py checkpoints/v1/r0
      uv run python eval.py checkpoints/v1/r0 checkpoints/v1/r1    # several at once
+     uv run python eval.py checkpoints/v1/r0 --lang ru             # Russian val set
+
+--lang en uses data/val_texts.json (the same set as v0, so the 3.02 baseline is comparable).
+Other languages use data/val/<lang>.json, which prepare_data.py creates.
 """
+import argparse
 import json
 import math
-import sys
 import time
 from pathlib import Path
 
@@ -54,23 +58,37 @@ def evaluate(model, tok, texts, device):
     }
 
 
+def load_texts(lang):
+    if lang == "en":
+        return load_val_texts()
+    path = Path("data/val") / f"{lang}.json"
+    if not path.exists():
+        raise SystemExit(f"{path} not found. Run prepare_data.py with '{lang}' in --mix first.")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def main():
-    run_dirs = sys.argv[1:] or ["checkpoints/v1/r0"]
+    parser = argparse.ArgumentParser()
+    parser.add_argument("run_dirs", nargs="*", default=["checkpoints/v1/r0"])
+    parser.add_argument("--lang", default="en", help="en, ru, code, math")
+    args = parser.parse_args()
+
     device = get_device()
     tok = load_fast_tokenizer("tokenizer/tokenizer.json")
-    texts = load_val_texts()
+    texts = load_texts(args.lang)
     Path("results").mkdir(exist_ok=True)
 
-    for run_dir in run_dirs:
+    for run_dir in args.run_dirs:
         model, config = load(run_dir, device)
         model.eval()
         start = time.time()
         result = evaluate(model, tok, texts, device)
-        result.update({"checkpoint": run_dir, "step": config.get("step"), "val_docs": len(texts), "device": str(device), "seconds": round(time.time() - start, 1), "date": time.strftime("%Y-%m-%d %H:%M")})
-        print(f"\n== {run_dir}")
+        result.update({"checkpoint": run_dir, "lang": args.lang, "step": config.get("step"), "val_docs": len(texts), "device": str(device), "seconds": round(time.time() - start, 1), "date": time.strftime("%Y-%m-%d %H:%M")})
+        print(f"\n== {run_dir} [{args.lang}]")
         for key, value in result.items():
             print(f"  {key:15} {value}")
-        out = Path("results") / f"eval_{Path(run_dir).name}.json"
+        suffix = "" if args.lang == "en" else f"_{args.lang}"
+        out = Path("results") / f"eval_{Path(run_dir).name}{suffix}.json"
         out.write_text(json.dumps(result, indent=2), encoding="utf-8")
         print("  saved:", out)
 
