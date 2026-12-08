@@ -1,7 +1,7 @@
-//! Python-обёртка: `import dante_tokenizer`.
+//! Python wrapper: `import dante_tokenizer`.
 //!
 //!     tok = dante_tokenizer.Tokenizer.from_file("tokenizer/tokenizer.json")
-//!     ids = tok.encode("Hello")            # с <BOS> и <EOS>
+//!     ids = tok.encode("Hello")            # with <BOS> and <EOS>
 //!     text = tok.decode(ids)
 //!     merges = dante_tokenizer.train_bpe(texts, 65536)
 
@@ -24,7 +24,7 @@ impl Tokenizer {
         Tokenizer { inner: Core::new(merges, special_tokens, &pattern) }
     }
 
-    /// Загружает tokenizer.json (тот же формат, что пишет tokenizer/io.py).
+    /// Loads tokenizer.json. Pass the pattern stored in the file (tokenizer/io.py does this).
     #[staticmethod]
     #[pyo3(signature = (path, pattern=None))]
     fn from_file(path: &str, pattern: Option<String>) -> PyResult<Self> {
@@ -40,11 +40,11 @@ impl Tokenizer {
 
     #[pyo3(signature = (text, add_special=true))]
     fn encode(&self, py: Python<'_>, text: &str, add_special: bool) -> Vec<u32> {
-        // detach = отпускаем GIL, пока считаем: другие Python-потоки не ждут
+        // detach = release the GIL while computing: other Python threads do not wait
         py.detach(|| self.inner.encode(text, add_special))
     }
 
-    /// Параллельно на всех ядрах. Для подготовки датасета.
+    /// In parallel on all cores. Used to prepare datasets.
     #[pyo3(signature = (texts, add_special=true))]
     fn encode_batch(&self, py: Python<'_>, texts: Vec<String>, add_special: bool) -> Vec<Vec<u32>> {
         py.detach(|| self.inner.encode_batch(&texts, add_special))
@@ -69,7 +69,7 @@ impl Tokenizer {
     }
 }
 
-/// Обучение BPE. Возвращает [((a, b), id), ...] в порядке обучения.
+/// BPE training. Returns [((a, b), id), ...] in training order.
 #[pyfunction]
 #[pyo3(signature = (texts, vocab_size, pattern=None))]
 fn train_bpe(py: Python<'_>, texts: Vec<String>, vocab_size: u32, pattern: Option<String>) -> Vec<(Pair, u32)> {

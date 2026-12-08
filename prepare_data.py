@@ -1,21 +1,18 @@
 """
-prepare_data.py — токенизирует датасет ОДИН раз и сохраняет на диск.
+prepare_data.py — tokenize the dataset ONCE and save it to disk.
 
-Зачем: сейчас train_model.py при каждом запуске заново качает документы и
-заново их токенизирует. На 100 документах это терпимо, на миллионах — часы.
-Правильно делать как в больших проектах (nanoGPT и др.):
-  1) один раз превратить весь текст в длинную ленту номеров токенов;
-  2) сохранить её как сырые числа uint16 (2 байта на токен) в .bin-файл;
-  3) при обучении читать нужные куски прямо с диска через np.memmap,
-     не загружая весь файл в память (см. data/bin_dataset.py).
+Why: tokenizing millions of documents on every training run would take hours.
+Instead we do what big projects (nanoGPT and others) do:
+  1) turn all text into one long tape of token ids, once;
+  2) save it as raw uint16 numbers (2 bytes per token) in a .bin file;
+  3) during training, read the needed pieces straight from disk with np.memmap,
+     without loading the whole file into memory.
 
-uint16 вмещает числа от 0 до 65 535 — ровно словарь 65 536 у v1.
-С uint32 файл был бы вдвое больше.
+uint16 holds numbers from 0 to 65,535 — exactly the 65,536-token vocabulary.
+With uint32 the file would be twice as big.
 
-Если установлен Rust-токенизатор (dante_tokenizer), берём его: он режет текст
-на всех ядрах процессора. Если нет — берём Python-версию (результат тот же).
-
-Запуск: uv run python prepare_data.py --docs 2000
+Needs the Rust tokenizer: uv pip install ./dante_tokenizer
+Run: uv run python prepare_data.py --docs 200000
 """
 import argparse
 import json
@@ -24,71 +21,59 @@ from pathlib import Path
 
 import numpy as np
 
-from data.ds import load_data
-from tokenizer.io import load_fast_tokenizer, load_tokenizer
+from dante.data import VAL_DOCS, VAL_SKIP, load_fineweb
+from tokenizer.io import load_fast_tokenizer
 
-OUT_DIR = Path("data/bin")
-BATCH = 256  # сколько документов токенизируем за раз
-
-
-def make_encoder(tokenizer_path):
-    # Возвращает функцию: список текстов -> список списков токенов (с <BOS>/<EOS>)
-    with open(tokenizer_path, encoding="utf-8") as f:
-        is_v1 = "pattern" in json.load(f)  # у v1 своё правило нарезки, оно записано в файле
-
-    try:
-        tok = load_fast_tokenizer(tokenizer_path)  # Rust, правило нарезки берётся из файла
-        print("Токенизатор: Rust (dante_tokenizer)")
-        return lambda texts: tok.encode_batch(texts)
-    except ImportError:
-        if is_v1:
-            # Python-encode знает только правило v0 — с v1 он дал бы неверные токены
-            raise SystemExit("Для токенизатора v1 нужен Rust: uv pip install ./dante_tokenizer")
-        from tokenizer.bpe import encode
-        merges, special_tokens = load_tokenizer(tokenizer_path)
-        print("Токенизатор: Python (Rust-версия не установлена)")
-        return lambda texts: [encode(t, merges, special_tokens) for t in texts]
+BATCH = 256  # how many documents to tokenize at a time
 
 
-def write_split(name, texts, encode_batch):
-    path = OUT_DIR / f"{name}.bin"
+def write_split(out_dir, name, texts, tok):
+    path = out_dir / f"{name}.bin"
     n_tokens = 0
-    # Пишем кусками, чтобы не держать весь датасет в памяти
+    # Write in chunks so we never hold the whole tokenized dataset in memory
     with open(path, "wb") as f:
         for i in range(0, len(texts), BATCH):
-            for ids in encode_batch(texts[i:i + BATCH]):
+            for ids in tok.encode_batch(texts[i:i + BATCH]):  # Rust, on all CPU cores
                 arr = np.array(ids, dtype=np.uint16)
                 arr.tofile(f)
                 n_tokens += len(arr)
-    return path, n_tokens
+    return n_tokens
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--docs", type=int, default=2000, help="сколько документов взять")
+    parser.add_argument("--docs", type=int, default=200_000, help="how many documents to take")
     parser.add_argument("--val-docs", type=int, default=50)
-    parser.add_argument("--skip", type=int, default=300, help="пропустить первые N (eval.py берёт 200–250)")
+    # Skip past the documents eval.py uses (VAL_SKIP .. VAL_SKIP + VAL_DOCS), so we never train on them
+    parser.add_argument("--skip", type=int, default=VAL_SKIP + VAL_DOCS + 50)
     parser.add_argument("--tokenizer", default="tokenizer/tokenizer.json")
+    parser.add_argument("--out", default="data/bin_v1", help="folder for train.bin, val.bin, meta.json")
     args = parser.parse_args()
 
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    encode_batch = make_encoder(args.tokenizer)
+    out_dir = Path(args.out)
+    if (out_dir / "train.bin").exists():
+        raise SystemExit(f"{out_dir}/train.bin already exists — pick another --out folder")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tok = load_fast_tokenizer(args.tokenizer)
 
     start = time.time()
-    ds = load_data()
-    samples = ds.skip(args.skip).take(args.docs + args.val_docs)
-    texts = [s["text"] for s in samples]
-    print(f"Скачано {len(texts)} документов за {time.time() - start:.0f}s")
+    texts = [s["text"] for s in load_fineweb().skip(args.skip).take(args.docs + args.val_docs)]
+    print(f"Downloaded {len(texts)} documents in {time.time() - start:.0f}s")
 
     start = time.time()
-    _, n_val = write_split("val", texts[:args.val_docs], encode_batch)
-    _, n_train = write_split("train", texts[args.val_docs:], encode_batch)
-    print(f"Токенизировано за {time.time() - start:.1f}s: train {n_train} токенов, val {n_val}")
+    val_texts, train_texts = texts[:args.val_docs], texts[args.val_docs:]
+    n_val = write_split(out_dir, "val", val_texts, tok)
+    n_train = write_split(out_dir, "train", train_texts, tok)
+    print(f"Tokenized in {time.time() - start:.1f}s: train {n_train} tokens, val {n_val}")
 
-    # meta.json — паспорт датасета: чем и из чего он сделан
-    meta = {"tokenizer": args.tokenizer, "dtype": "uint16", "train_tokens": n_train, "val_tokens": n_val, "docs": args.docs, "val_docs": args.val_docs, "skip": args.skip, "source": "HuggingFaceFW/fineweb-edu sample-10BT", "created": time.strftime("%Y-%m-%d %H:%M")}
-    (OUT_DIR / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print("Готово:", OUT_DIR)
+    # Bytes of text are needed to turn loss per token into bits-per-byte
+    val_bytes = sum(len(t.encode("utf-8")) for t in val_texts)
+    train_bytes = sum(len(t.encode("utf-8")) for t in train_texts)
+
+    # meta.json — the dataset's "passport": what it was made from and how
+    meta = {"tokenizer": args.tokenizer, "dtype": "uint16", "train_tokens": n_train, "val_tokens": n_val, "train_bytes": train_bytes, "val_bytes": val_bytes, "docs": args.docs, "val_docs": args.val_docs, "skip": args.skip, "source": "HuggingFaceFW/fineweb-edu sample-10BT", "created": time.strftime("%Y-%m-%d %H:%M")}
+    (out_dir / "meta.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    print("Done:", out_dir)
 
 
 if __name__ == "__main__":

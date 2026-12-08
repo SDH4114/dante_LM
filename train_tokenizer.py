@@ -1,20 +1,20 @@
 """
-train_tokenizer.py — обучение токенизатора Dante v1.
+train_tokenizer.py — train the Dante tokenizer (v1).
 
-Что делает:
-  1. скачивает выборку текстов: английский, русский, код (Python), математика;
-  2. обучает byte-level BPE на Rust (dante_tokenizer) — 61 184 обычных токена;
-  3. оставляет 4 096 пустых номеров под будущие языки и добавляет 256 спецтокенов,
-     всего словарь = 65 536 = 2^16;
-  4. сохраняет tokenizer/v1/tokenizer.json (старый tokenizer/tokenizer.json не трогает);
-  5. проверяет качество: round-trip и сколько байт текста влезает в один токен
-     для каждого языка, в сравнении с токенизатором v0.
+What it does:
+  1. downloads a sample of text: English, Russian, code (Python), math;
+  2. trains byte-level BPE in Rust (dante_tokenizer) — 61,184 regular tokens;
+  3. leaves 4,096 empty ids for future languages and adds 256 special tokens,
+     so the vocabulary is 65,536 = 2^16;
+  4. saves tokenizer/tokenizer.json (refuses to overwrite an existing file);
+  5. checks quality: round-trip, and how many bytes of text fit in one token
+     for each language, compared with the v0 tokenizer.
 
-Старый скрипт для v0 лежит в train_tokenizer_v0.py.
+The old v0 script lives in v0/train_tokenizer.py.
 
-Нужен Rust-токенизатор: uv pip install ./dante_tokenizer
-Запуск: uv run python train_tokenizer.py            (по умолчанию ~600 МБ текста)
-        uv run python train_tokenizer.py --mb 100   (быстрый пробный запуск)
+Needs the Rust tokenizer: uv pip install ./dante_tokenizer
+Run: uv run python train_tokenizer.py --out tokenizer/new.json             (~600 MB of text)
+     uv run python train_tokenizer.py --mb 50 --out tokenizer/test.json    (quick trial)
 """
 import argparse
 import json
@@ -26,24 +26,24 @@ from datasets import load_dataset
 
 from tokenizer.pretokenizer import PATTERN_V1
 
-VOCAB_SIZE = 65_536   # 2^16: номер токена влезает в uint16 (2 байта)
-N_SPECIAL = 256       # последние 256 номеров — спецтокены
-N_RESERVED = 4_096    # запас под будущие языки: эти номера пока пустые
-# Раскладка номеров:
-#   0 ..... 255     — байты
-#   256 ... 61183   — слияния BPE (обучаем сейчас)
-#   61184 . 65279   — запас: сюда потом допишем слияния нового языка,
-#                     не выходя за 2^16 и не меняя старые номера
-#   65280 . 65535   — спецтокены
-N_MERGE_IDS = VOCAB_SIZE - N_SPECIAL - N_RESERVED  # 61 184: до этого номера идут обычные токены
-OUT_PATH = Path("tokenizer/v1/tokenizer.json")
+VOCAB_SIZE = 65_536   # 2^16: a token id fits in uint16 (2 bytes)
+N_SPECIAL = 256       # the last 256 ids are special tokens
+N_RESERVED = 4_096    # room for future languages: these ids are empty for now
+# Id layout:
+#   0 ..... 255     — raw bytes
+#   256 ... 61183   — BPE merges (trained now)
+#   61184 . 65279   — reserve: merges for a new language go here later,
+#                     staying inside 2^16 and without changing old ids
+#   65280 . 65535   — special tokens
+N_MERGE_IDS = VOCAB_SIZE - N_SPECIAL - N_RESERVED  # 61,184: regular tokens go up to this id
 
-# Смесь данных: откуда берём текст и какую долю от общего объёма.
-# Доля влияет только на «алфавит»: каким языкам достанется больше слов-токенов.
-# Чему и в каком порядке учится сама модель — решается позже, на обучении.
-# Азербайджанский пока не добавляем (решили учить позже). Чтобы добавить,
-# раскомментируй строку "az" и уменьши другие доли. Делать это надо ДО того,
-# как на токенизаторе обучится первая модель v1, — потом словарь не меняем.
+# Data mix: where the text comes from and what share of the total it gets.
+# The share only shapes the "alphabet": which languages get more whole-word tokens.
+# What the model itself learns, and in what order, is decided later, in training.
+# Azerbaijani is not included yet (we decided to add it later). To add it,
+# uncomment the "az" line and lower the other shares. This must be done BEFORE
+# the first model is trained on this tokenizer — after that the vocabulary is fixed
+# (or new merges go into the reserved ids).
 MIX = {
     "en":   {"share": 0.50, "path": "HuggingFaceFW/fineweb-edu", "name": "sample-10BT", "field": "text"},
     "ru":   {"share": 0.25, "path": "HuggingFaceFW/fineweb-2", "name": "rus_Cyrl", "field": "text"},
@@ -52,12 +52,12 @@ MIX = {
     # "az": {"share": 0.10, "path": "HuggingFaceFW/fineweb-2", "name": "azj_Latn", "field": "text"},
 }
 
-# Спецтокены: служебные «слова», которых нет в обычном тексте.
-# Модель видит их как отдельные номера. Сейчас используем только <BOS>/<EOS>,
-# остальные зарезервированы под будущие этапы: чат, тулы, мысли, картинки, голос.
-# Важно: строка "<|user|>" внутри обычного текста НЕ превращается в спецтокен —
-# она режется на обычные байты. Спецтокены вставляет только наш код.
-# Так пользователь не может «подделать» служебную разметку в своём сообщении.
+# Special tokens: service "words" that never appear in normal text.
+# The model sees them as separate ids. Only <BOS>/<EOS> are used now; the rest are
+# reserved for later stages: chat, tools, thinking, images, voice.
+# Important: the string "<|user|>" inside normal text is NOT turned into a special token —
+# it is cut into normal bytes. Only our code inserts special tokens.
+# So a user cannot "fake" service markup inside their message.
 NAMED_SPECIALS = [
     "<BOS>", "<EOS>", "<PAD>", "<UNK>",
     "<|system|>", "<|user|>", "<|assistant|>", "<|end_turn|>",
@@ -65,14 +65,14 @@ NAMED_SPECIALS = [
     "<|think|>", "<|/think|>",
     "<|image|>", "<|image_start|>", "<|image_end|>",
     "<|audio|>", "<|audio_start|>", "<|audio_end|>",
-    "<|fim_prefix|>", "<|fim_middle|>", "<|fim_suffix|>",  # дописать код в середину файла
+    "<|fim_prefix|>", "<|fim_middle|>", "<|fim_suffix|>",  # fill in code in the middle of a file
     "<|file|>", "<|repo|>",
 ]
 
 
 def collect(source, target_bytes, skip_docs=0):
-    # Читаем датасет потоком (streaming): ничего не скачиваем целиком,
-    # берём документы по одному, пока не наберём нужный объём.
+    # Read the dataset as a stream: nothing is downloaded in full,
+    # documents come one by one until we have enough bytes.
     cfg = MIX[source]
     ds = load_dataset(cfg["path"], name=cfg["name"], split="train", streaming=True)
     texts, size = [], 0
@@ -88,16 +88,16 @@ def collect(source, target_bytes, skip_docs=0):
 
 
 def build_special_tokens():
-    first_id = VOCAB_SIZE - N_SPECIAL  # 65 280
+    first_id = VOCAB_SIZE - N_SPECIAL  # 65,280
     names = NAMED_SPECIALS + [f"<|reserved_{i}|>" for i in range(N_SPECIAL - len(NAMED_SPECIALS))]
     assert len(names) == N_SPECIAL
     return {name: first_id + i for i, name in enumerate(names)}
 
 
 def bytes_per_token(tok, texts):
-    # Сжатие: сколько байт текста в среднем приходится на один токен.
-    # Больше = лучше: тот же текст занимает меньше токенов, модель видит больше
-    # смысла в том же окне контекста и учится быстрее.
+    # Compression: how many bytes of text one token covers on average.
+    # Higher is better: the same text takes fewer tokens, the model sees more
+    # meaning in the same context window and learns faster.
     n_bytes = sum(len(t.encode("utf-8")) for t in texts)
     n_tokens = sum(len(ids) for ids in tok.encode_batch(texts, add_special=False))
     return n_bytes / max(1, n_tokens)
@@ -105,41 +105,41 @@ def bytes_per_token(tok, texts):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--mb", type=float, default=600, help="сколько мегабайт текста всего")
-    parser.add_argument("--out", default=str(OUT_PATH))
+    parser.add_argument("--mb", type=float, default=600, help="total megabytes of text")
+    parser.add_argument("--out", default="tokenizer/tokenizer.json")
     args = parser.parse_args()
 
     out = Path(args.out)
     if out.exists():
-        raise SystemExit(f"{out} уже есть. Чтобы обучить заново, сначала сам переименуй старый файл.")
+        raise SystemExit(f"{out} already exists. To retrain, rename the old file yourself first.")
 
     total_bytes = args.mb * 1e6
     texts, report = [], {}
 
-    # 1. Собираем данные по смеси
+    # 1. Collect data according to the mix
     for source, cfg in MIX.items():
         start = time.time()
         part, size = collect(source, total_bytes * cfg["share"])
         texts.extend(part)
         report[source] = {"docs": len(part), "mb": round(size / 1e6, 1)}
-        print(f"{source:5} {len(part):7d} документов, {size / 1e6:7.1f} МБ, {time.time() - start:.0f}s")
+        print(f"{source:5} {len(part):7d} docs, {size / 1e6:7.1f} MB, {time.time() - start:.0f}s")
 
-    # 2. Обучаем BPE на Rust. 0..255 — байты, 256..61183 — слияния
+    # 2. Train BPE in Rust. 0..255 are bytes, 256..61183 are merges
     start = time.time()
     merges = dante_tokenizer.train_bpe(texts, N_MERGE_IDS, PATTERN_V1)
     train_seconds = round(time.time() - start, 1)
-    print(f"BPE: {len(merges)} слияний за {train_seconds}s")
+    print(f"BPE: {len(merges)} merges in {train_seconds}s")
     if len(merges) < N_MERGE_IDS - 256:
-        print("Внимание: слияний меньше плана — данных мало, увеличь --mb")
+        print("Warning: fewer merges than planned — not enough data, raise --mb")
 
-    # 3. Сохраняем в том же формате, что и v0, плюс pattern и паспорт
+    # 3. Save in the same format as v0, plus the pattern and a "passport"
     special_tokens = build_special_tokens()
     out.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "version": "v1",
         "vocab_size": VOCAB_SIZE,
         "pattern": PATTERN_V1,
-        "reserved_ids": [N_MERGE_IDS, VOCAB_SIZE - N_SPECIAL - 1],  # пустой запас, включительно
+        "reserved_ids": [N_MERGE_IDS, VOCAB_SIZE - N_SPECIAL - 1],  # empty reserve, inclusive
         "merges": [{"pair": list(pair), "id": token_id} for pair, token_id in merges],
         "special_tokens": special_tokens,
         "trained_on": report,
@@ -147,24 +147,24 @@ def main():
         "created": time.strftime("%Y-%m-%d %H:%M"),
     }
     out.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    print("Сохранено:", out)
+    print("Saved:", out)
 
-    # 4. Проверка на НОВЫХ документах (не тех, на которых учились)
+    # 4. Check on NEW documents (not the ones we trained on)
     tok = dante_tokenizer.Tokenizer.from_file(str(out), PATTERN_V1)
-    old = dante_tokenizer.Tokenizer.from_file("tokenizer/tokenizer.json")
+    old = dante_tokenizer.Tokenizer.from_file("v0/tokenizer/tokenizer.json")
     assert tok.vocab_size == VOCAB_SIZE, tok.vocab_size
 
-    print("\nЯзык  | байт на токен: v0 -> v1 | round-trip")
+    print("\nlang  | bytes per token: v0 -> new | round-trip")
     for source in MIX:
         held_out, _ = collect(source, 300_000, skip_docs=report[source]["docs"])
         ok = all(tok.decode(tok.encode(t, add_special=False)) == t for t in held_out)
-        print(f"{source:5} | {bytes_per_token(old, held_out):5.2f} -> {bytes_per_token(tok, held_out):5.2f} | {'ok' if ok else 'ОШИБКА'}")
+        print(f"{source:5} | {bytes_per_token(old, held_out):5.2f} -> {bytes_per_token(tok, held_out):5.2f} | {'ok' if ok else 'ERROR'}")
 
     sample = "Привет! Dante 2026 считает: 12 + 30 = 42.\n    def f(x): return x ** 2"
     ids = tok.encode(sample, add_special=False)
-    # Знак � — это половина буквы: кириллическая буква занимает 2 байта,
-    # и редкое сочетание может разрезаться посередине. Вместе токены дают нормальный текст.
-    print("\nПример:", [tok.decode([i]) for i in ids])
+    # A "�" is half of a letter: a Cyrillic letter takes 2 bytes, and a rare
+    # combination can be split in the middle. Together the tokens give normal text.
+    print("\nExample:", [tok.decode([i]) for i in ids])
 
 
 if __name__ == "__main__":

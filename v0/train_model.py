@@ -2,8 +2,8 @@
 Обучение модели архитектуры v0 с улучшенным рецептом.
 Запуск: uv run python train_model.py
 
-Важно: результат сохраняется в НОВЫЙ файл checkpoints/runs/dante_<дата>.pt.
-Старые веса в checkpoints/v0/ этот скрипт никогда не трогает.
+Важно: результат сохраняется в НОВЫЙ файл ../checkpoints/v0/runs/dante_<дата>.pt.
+Старые веса этот скрипт никогда не трогает. Запускать из папки v0/.
 """
 import json
 import random
@@ -95,12 +95,12 @@ def main():
     history = train_model(model, train_loader, val_loader, optimizer, vocab_size, device, total_steps=cfg["total_steps"], max_lr=cfg["max_lr"], warmup_steps=cfg["warmup_steps"], grad_clip=cfg["grad_clip"])
 
     run_name = "dante_" + time.strftime("%Y%m%d_%H%M%S")
-    path = save_checkpoint(f"checkpoints/runs/{run_name}.pt", model, arch, optimizer=optimizer, step=cfg["total_steps"], extra={"train_config": cfg})
+    path = save_checkpoint(f"../checkpoints/v0/runs/{run_name}.pt", model, arch, optimizer=optimizer, step=cfg["total_steps"], extra={"train_config": cfg})
     print("Model saved:", path)
 
     # История loss — для графиков и сравнения запусков
-    Path("results").mkdir(exist_ok=True)
-    log_path = Path("results") / f"train_{run_name}.json"
+    Path("../results").mkdir(exist_ok=True)
+    log_path = Path("../results") / f"train_{run_name}.json"
     log_path.write_text(json.dumps({"config": cfg, "history": history}, indent=1), encoding="utf-8")
     print("Log saved:", log_path)
 

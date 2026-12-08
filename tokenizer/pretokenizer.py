@@ -1,31 +1,24 @@
-import regex
+"""
+Pre-tokenizer rules: how text is cut into pieces BEFORE BPE.
 
-# Претокенизатор режет текст на куски ДО BPE. Слияния BPE никогда не пересекают
-# границу куска: например, пробел перед словом и само слово могут слиться в " hello",
-# а слово и запятая после него — никогда.
-#
-# Разбор выражения по частям (знак | значит «или», берётся первое подошедшее):
-#   '(?:s|t|re|ve|m|ll|d)  — английские окончания: 's 't 're 've 'm 'll 'd
-#    ?\p{L}+               — необязательный пробел + буквы любого языка (\p{L} = letter)
-#    ?\p{N}+               — пробел + цифры подряд (\p{N} = number)
-#    ?[^\s\p{L}\p{N}]+     — пробел + знаки препинания и символы
-#   \s+                    — пробелы, табы, переносы строк
+BPE merges never cross a piece boundary: a space and the word after it may merge
+into " hello", but a word and the comma after it never will.
 
-# v0: цифры склеиваются в один кусок, поэтому "2026" может стать одним токеном
+The regex, part by part (| means "or", the first match wins):
+  '(?:s|t|re|ve|m|ll|d)  — English endings: 's 't 're 've 'm 'll 'd
+   ?\\p{L}+              — optional space + letters of any language (\\p{L} = letter)
+   ?\\p{N}+  /  \\p{N}   — digits (\\p{N} = number), see the v0/v1 difference below
+   ?[^\\s\\p{L}\\p{N}]+  — optional space + punctuation and symbols
+  \\s+                   — spaces, tabs, newlines
+
+The Rust tokenizer (dante_tokenizer) does the actual cutting; the rule is stored
+inside tokenizer.json under "pattern".
+"""
+
+# v0: digits stick together, so "2026" can become one token
 PATTERN_V0 = r"""'(?:s|t|re|ve|m|ll|d)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+"""
 
-# v1: отличие одно — \p{N} без плюса, то есть КАЖДАЯ цифра отдельным куском.
-# "2026" всегда = 2, 0, 2, 6. Модели так проще считать: одинаковые цифры всегда
-# одинаковые токены, а не случайные склейки вроде "202" + "6".
+# v1: the only change is \p{N} without "+", so EVERY digit is its own piece.
+# "2026" is always 2, 0, 2, 6. This makes arithmetic easier for the model:
+# the same digit is always the same token, never a random chunk like "202" + "6".
 PATTERN_V1 = r"""'(?:s|t|re|ve|m|ll|d)| ?\p{L}+|\p{N}| ?[^\s\p{L}\p{N}]+|\s+"""
-
-PATTERN = regex.compile(PATTERN_V0)  # Python-encode v0 работает со старым правилом
-
-def pre_tokenize(text):
-    return PATTERN.findall(text)
-
-
-if __name__ == "__main__":
-    text = "Hello, my name is Dante! I'm learning AI in 2026."
-    print("v0:", pre_tokenize(text))
-    print("v1:", regex.findall(PATTERN_V1, text))

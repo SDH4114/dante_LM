@@ -1,13 +1,13 @@
-//! dante_tokenizer — byte-level BPE для Dante-LM.
+//! dante_tokenizer — byte-level BPE for Dante-LM.
 //!
-//! Что внутри:
-//! - `pretokenize` — режет текст на куски (слова, числа, знаки, пробелы) тем же
-//!   регулярным выражением, что и `tokenizer/pretokenizer.py`;
-//! - `train` — обучение BPE: выбирает слияния так же, как Python `train_bpe`
-//!   (включая порядок при равных частотах), но в сотни раз быстрее;
-//! - `Tokenizer` — encode / decode, совместимый с `tokenizer.json`.
+//! What is inside:
+//! - `pretokenize` — cuts text into pieces (words, numbers, punctuation, spaces)
+//!   with a regex (the rule is stored in tokenizer.json, see tokenizer/pretokenizer.py);
+//! - `train` — BPE training: picks merges exactly like the Python `train_bpe`
+//!   (including the order when counts are equal), but hundreds of times faster;
+//! - `Tokenizer` — encode / decode, compatible with `tokenizer.json`.
 //!
-//! Python-обёртка лежит в `python.rs` и собирается только с флагом `python`.
+//! The Python wrapper is in `python.rs` and is only built with the `python` feature.
 
 use rayon::prelude::*;
 use regex::Regex;
@@ -17,19 +17,19 @@ use std::collections::{BTreeSet, BinaryHeap, HashMap};
 #[cfg(feature = "python")]
 mod python;
 
-/// То же выражение, что в `tokenizer/pretokenizer.py` (Dante v0).
+/// The v0 rule (PATTERN_V0 in tokenizer/pretokenizer.py). Used when no pattern is given.
 pub const DEFAULT_PATTERN: &str =
     r"'(?:s|t|re|ve|m|ll|d)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+";
 
 pub type Pair = (u32, u32);
 
-/// Режет текст на куски. Слияния BPE никогда не пересекают границу куска.
+/// Cuts text into pieces. BPE merges never cross a piece boundary.
 pub fn pretokenize<'a>(re: &Regex, text: &'a str) -> Vec<&'a str> {
     re.find_iter(text).map(|m| m.as_str()).collect()
 }
 
-/// Сливает все вхождения пары `pair` слева направо в один токен `new_id`.
-/// Точная копия `merge` из `tokenizer/bpe.py`.
+/// Merges every occurrence of `pair`, left to right, into one token `new_id`.
+/// An exact copy of `merge` from `v0/tokenizer/bpe.py`.
 fn merge(tokens: &[u32], pair: Pair, new_id: u32) -> Vec<u32> {
     let mut out = Vec::with_capacity(tokens.len());
     let mut i = 0;
@@ -46,19 +46,19 @@ fn merge(tokens: &[u32], pair: Pair, new_id: u32) -> Vec<u32> {
 }
 
 // ----------------------------------------------------------------------------
-// Обучение
+// Training
 // ----------------------------------------------------------------------------
 
-/// Ключ пары в куче: сначала больше частота, при равной частоте — та пара,
-/// что раньше встречается в тексте. Ровно так выбирает Python
-/// `Counter.most_common(1)`, поэтому слияния совпадают с Python-версией.
+/// Heap key of a pair: higher count first; for equal counts, the pair that
+/// appears earlier in the text. This is exactly how Python
+/// `Counter.most_common(1)` picks, so the merges match the Python version.
 type HeapKey = (i64, Reverse<(usize, usize)>, Pair);
 
 struct Trainer {
-    words: Vec<Vec<u32>>,               // уникальные куски текста как токены
-    freqs: Vec<i64>,                    // сколько раз каждый кусок встретился
-    counts: HashMap<Pair, i64>,         // частота каждой пары (с учётом freqs)
-    where_: HashMap<Pair, BTreeSet<usize>>, // в каких кусках есть пара
+    words: Vec<Vec<u32>>,               // unique text pieces as tokens
+    freqs: Vec<i64>,                    // how many times each piece appeared
+    counts: HashMap<Pair, i64>,         // count of each pair (weighted by freqs)
+    where_: HashMap<Pair, BTreeSet<usize>>, // which pieces contain the pair
 }
 
 impl Trainer {
@@ -94,12 +94,12 @@ impl Trainer {
     }
 }
 
-/// Обучает BPE. Возвращает слияния в порядке обучения: ((a, b), новый_id).
-/// Id новых токенов начинаются с 256 (0..255 — байты).
+/// Trains BPE. Returns merges in training order: ((a, b), new_id).
+/// New token ids start at 256 (0..255 are bytes).
 pub fn train(texts: &[String], vocab_size: u32, pattern: &str) -> Vec<(Pair, u32)> {
     let re = Regex::new(pattern).expect("bad pretokenizer pattern");
 
-    // 1. Считаем уникальные куски, сохраняя порядок первого появления.
+    // 1. Count unique pieces, keeping the order of first appearance.
     let mut index: HashMap<&str, usize> = HashMap::new();
     let mut words: Vec<Vec<u32>> = Vec::new();
     let mut freqs: Vec<i64> = Vec::new();
@@ -118,7 +118,7 @@ pub fn train(texts: &[String], vocab_size: u32, pattern: &str) -> Vec<(Pair, u32
 
     let mut t = Trainer { words, freqs, counts: HashMap::new(), where_: HashMap::new() };
 
-    // 2. Начальные частоты пар.
+    // 2. Initial pair counts.
     let mut touched = Vec::new();
     for w in 0..t.words.len() {
         t.add_word_pairs(w, 1, &mut touched);
@@ -132,7 +132,7 @@ pub fn train(texts: &[String], vocab_size: u32, pattern: &str) -> Vec<(Pair, u32
         }
     }
 
-    // 3. Слияния. Куча «ленивая»: устаревшую запись проверяем при извлечении.
+    // 3. Merges. The heap is "lazy": a stale entry is checked when it is popped.
     let mut merges = Vec::new();
     let mut next_id = 256u32;
     while next_id < vocab_size {
@@ -140,17 +140,17 @@ pub fn train(texts: &[String], vocab_size: u32, pattern: &str) -> Vec<(Pair, u32
             let Some(top) = heap.pop() else { break None };
             match t.key(top.2) {
                 Some(cur) if cur == top => break Some(top.2),
-                Some(cur) => heap.push(cur), // ключ изменился — кладём свежий
-                None => {}                    // пары больше нет
+                Some(cur) => heap.push(cur), // key changed — push the fresh one
+                None => {}                    // the pair is gone
             }
         };
         let Some(pair) = best else { break };
 
         let affected: Vec<usize> = t.where_.get(&pair).map(|s| s.iter().copied().collect()).unwrap_or_default();
         for w in affected {
-            t.add_word_pairs(w, -1, &mut touched); // убираем старые пары куска
+            t.add_word_pairs(w, -1, &mut touched); // remove the old pairs of the piece
             t.words[w] = merge(&t.words[w], pair, next_id);
-            t.add_word_pairs(w, 1, &mut touched); // добавляем новые
+            t.add_word_pairs(w, 1, &mut touched); // add the new ones
         }
         touched.sort_unstable();
         touched.dedup();
@@ -184,9 +184,9 @@ struct JsonTokenizer {
 
 pub struct Tokenizer {
     re: Regex,
-    ranks: HashMap<Pair, (u32, u32)>, // пара -> (порядок обучения, id нового токена)
+    ranks: HashMap<Pair, (u32, u32)>, // pair -> (training order, id of the new token)
     merges: Vec<(Pair, u32)>,
-    vocab: Vec<Vec<u8>>,              // id -> байты токена
+    vocab: Vec<Vec<u8>>,              // id -> token bytes
     pub special_tokens: HashMap<String, u32>,
 }
 
@@ -222,14 +222,14 @@ impl Tokenizer {
         serde_json::to_string_pretty(&data).unwrap()
     }
 
-    /// Самый большой id + 1 (с учётом спецтокенов) — это vocab_size для модели.
+    /// The largest id + 1 (including special tokens) — the vocab_size for the model.
     pub fn vocab_size(&self) -> u32 {
         let max_special = self.special_tokens.values().copied().max().unwrap_or(0);
         (self.vocab.len() as u32).max(max_special + 1)
     }
 
-    /// BPE одного куска: каждый раз сливаем пару с наименьшим порядком обучения.
-    /// Даёт те же токены, что и Python `encode`.
+    /// BPE of one piece: each time, merge the pair that was learned earliest.
+    /// Gives the same tokens as the Python `encode`.
     fn encode_piece(&self, piece: &str) -> Vec<u32> {
         let mut tokens: Vec<u32> = piece.bytes().map(u32::from).collect();
         while tokens.len() > 1 {
@@ -252,7 +252,7 @@ impl Tokenizer {
                 out.push(bos);
             }
         }
-        // Кэш внутри одного текста: слова повторяются, считаем каждое один раз.
+        // Cache within one text: words repeat, so each one is computed once.
         let mut cache: HashMap<&str, Vec<u32>> = HashMap::new();
         for piece in pretokenize(&self.re, text) {
             let toks = cache.entry(piece).or_insert_with(|| self.encode_piece(piece));
@@ -266,7 +266,7 @@ impl Tokenizer {
         out
     }
 
-    /// Параллельный encode многих текстов на всех ядрах процессора.
+    /// Encodes many texts in parallel on all CPU cores.
     pub fn encode_batch(&self, texts: &[String], add_special: bool) -> Vec<Vec<u32>> {
         texts.par_iter().map(|t| self.encode(t, add_special)).collect()
     }
@@ -275,7 +275,7 @@ impl Tokenizer {
         let mut out = Vec::new();
         for &id in ids {
             if let Some(bytes) = self.vocab.get(id as usize) {
-                out.extend_from_slice(bytes); // спецтокены имеют пустые байты
+                out.extend_from_slice(bytes); // special and reserved ids have no bytes and are skipped
             }
         }
         out

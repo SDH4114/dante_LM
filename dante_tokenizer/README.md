@@ -1,43 +1,46 @@
 # dante_tokenizer
 
-Byte-level BPE для Dante-LM на Rust: обучение, encode, decode.
-Даёт **те же токены и те же слияния**, что и Python-версия в `tokenizer/bpe.py`
-(проверено на коде стандартной библиотеки Python, русском, азербайджанском, эмодзи).
+Byte-level BPE for Dante-LM, written in Rust: training, encode, decode.
+It gives **the same tokens and the same merges** as the Python version in
+`v0/tokenizer/bpe.py` (tested on Python source code, Russian, Azerbaijani, emoji).
 
-## Установка (один раз)
+## Install (once)
 
 1. Rust: `curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`
-2. Из корня проекта: `uv pip install ./dante_tokenizer`
+2. From the project root: `uv pip install ./dante_tokenizer`
 
-`uv` сам соберёт модуль через maturin (это сборщик Rust-модулей для Python).
-Проверка: `uv run python -c "import dante_tokenizer; print('ok')"`
+`uv` builds the module with maturin (a build tool for Rust modules in Python).
+Check: `uv run python -c "import dante_tokenizer; print('ok')"`
 
-## Использование
+After changing the Rust code, rebuild with
+`uv pip install --reinstall --no-cache ./dante_tokenizer`.
+
+## Use
 
 ```python
-import dante_tokenizer
+from tokenizer.io import load_fast_tokenizer
 
-tok = dante_tokenizer.Tokenizer.from_file("tokenizer/tokenizer.json")
-ids = tok.encode("Hello, Dante!")          # с <BOS> и <EOS>
+tok = load_fast_tokenizer("tokenizer/tokenizer.json")  # reads the pattern from the file
+ids = tok.encode("Hello, Dante!")          # with <BOS> and <EOS>
 ids = tok.encode("Hello", add_special=False)
 text = tok.decode(ids)
-batches = tok.encode_batch(texts)          # параллельно на всех ядрах
+batches = tok.encode_batch(texts)          # in parallel on all cores
 
-merges = dante_tokenizer.train_bpe(texts, 65536)   # [((a, b), id), ...]
+import dante_tokenizer
+merges = dante_tokenizer.train_bpe(texts, 61184, pattern)   # [((a, b), id), ...]
 ```
 
-## Как устроено (src/lib.rs)
+## How it works (src/lib.rs)
 
-- **pretokenize** — режет текст на куски тем же регулярным выражением, что `pretokenizer.py`.
-  Слияния никогда не пересекают границу куска.
-- **train** — каждый уникальный кусок хранится один раз вместе с частотой.
-  Частоты пар лежат в куче (BinaryHeap), поэтому лучшую пару не нужно искать
-  перебором всех пар. После слияния пересчитываются только куски, где пара была.
-  При равной частоте выигрывает пара, которая раньше встречается в тексте:
-  ровно так выбирает Python `Counter.most_common`.
-- **encode** — в куске каждый раз сливается пара с наименьшим порядком обучения.
-  Внутри одного текста повторяющиеся слова кэшируются.
+- **pretokenize** — cuts text into pieces with a regex. Merges never cross a piece boundary.
+- **train** — each unique piece is stored once, together with its count.
+  Pair counts live in a heap (BinaryHeap), so the best pair is found without
+  scanning all pairs. After a merge, only the pieces that contained the pair are updated.
+  For equal counts the pair that appears earlier in the text wins:
+  exactly how Python `Counter.most_common` picks.
+- **encode** — inside a piece, the pair that was learned earliest is merged first.
+  Repeated words inside one text are cached.
 
-## Тесты
+## Tests
 
 `cargo test --release`

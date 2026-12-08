@@ -5,7 +5,7 @@ def load_data():
         name="sample-10BT",
         split="train",
         streaming=True,
-        cache_dir="datasets/cache")
+        cache_dir="../datasets/cache")
     return ds
 
 def get_text(ds):

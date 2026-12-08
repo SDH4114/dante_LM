@@ -64,7 +64,7 @@ def bench_decode(model, device, use_cache, new_tokens=48, repeats=5):
 
 
 def main():
-    path = sys.argv[1] if len(sys.argv) > 1 else "checkpoints/v0/dante_v0.pt"
+    path = sys.argv[1] if len(sys.argv) > 1 else "../checkpoints/v0/dante_v0.pt"
     device = get_device()
     model, _ = load_model(path, device)
     vocab_size = model.lm_head.out_features
@@ -98,8 +98,8 @@ def main():
     for key, value in result.items():
         print(f"{key:24} {value}")
 
-    Path("results").mkdir(exist_ok=True)
-    out = Path("results") / f"bench_{Path(path).stem}.json"
+    Path("../results").mkdir(exist_ok=True)
+    out = Path("../results") / f"bench_{Path(path).stem}.json"
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print("saved:", out)
 

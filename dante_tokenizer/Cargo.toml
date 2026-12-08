@@ -17,14 +17,14 @@ serde_json = "1"
 pyo3 = { version = "0.30", features = ["abi3-py39"], optional = true }
 
 [features]
-# Python-модуль собирается только с этим флагом (его включает maturin).
-# Без него `cargo test` работает как обычная Rust-библиотека.
+# The Python module is only built with this feature (maturin turns it on).
+# Without it, `cargo test` works like a normal Rust library.
 python = ["dep:pyo3"]
 
 [profile.release]
-# strip = false: не вырезать отладочную информацию после сборки.
-# На свежей macOS загрузчик (dyld) отказывается открывать библиотеку, если
-# после вырезания в ней «съехали» служебные таблицы (ошибка
-# "mis-aligned LINKEDIT string pool"). Цена — файл чуть больше.
+# strip = false: do not strip debug info after the build.
+# On recent macOS the loader (dyld) refuses a library whose internal tables
+# got misaligned by stripping (error
+# "mis-aligned LINKEDIT string pool"). The cost is a slightly bigger file.
 strip = false
 lto = false
