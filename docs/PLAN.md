@@ -75,6 +75,54 @@ decoding (T=1 drafts, T=8 checks); training sparsity to be cache-friendly.
 Post-training order: SFT (instructions) → DPO (preferences) → RL on checkable tasks
 (math answers, code tests) → tools → agent loop.
 
+## Stage 4 — character and honesty (post-training)
+
+Goal: Dante talks like Claude: clear, short, human, honest. Not super friendly,
+no flattery, no "making things look better". It has its own opinion.
+
+**Character**
+- [ ] Write a character document (1–2 pages): how Dante talks, when it disagrees,
+      what it does when it does not know. All post-training data is made and judged against it.
+- [ ] SFT: thousands of answers in this style (clear, short, no filler, no flattery).
+- [ ] DPO pairs: punish flattery, sugar-coating and made-up facts; reward honest
+      "I don't know", short answers and real disagreement.
+- [ ] "Not obliged to help" = Dante has its own judgment: it can disagree and explain why.
+      Not random refusals (that just makes an annoying model).
+
+**Honesty (the hardest part)**
+- Small models make things up more often. Style does not fix this.
+- [ ] Data where the correct answer is "I don't know" / "I am not sure".
+- [ ] Later: tools (search, files) so Dante checks facts instead of guessing.
+- [ ] Eval: a set of questions with no answer or a trap, count how often it invents.
+
+**Owner control (no plain-text code word)**
+- A code word in normal text is a hole: a web page or file the agent reads can contain it
+  (prompt injection), and anyone who learns the word controls the model.
+- [ ] Use a special token `<|owner|>` from the 4,096 reserved ids. The tokenizer never makes
+      special ids from text, so a page cannot fake it. Only my own code (the harness)
+      inserts it when the message really comes from me.
+
+## How small models get smart — our recipe
+
+Why small models (Qwen3 0.6B–4B) can feel like big ones:
+- Far more tokens than "Chinchilla optimal" (Qwen3: 36T tokens for every size).
+- Strong-to-weak distillation: small models learn from a big teacher (Qwen3 says ~10x
+  fewer GPU hours than RL).
+- Clean, filtered and synthetic "textbook" data.
+- RL on checkable tasks (math answers, code tests).
+- Thinking: more compute at answer time.
+- Catch: they are strong at reasoning and code; facts still need parameters.
+  Some benchmark scores may be helped by test data leaking into training.
+
+What Dante uses (all of it):
+- [ ] Many tokens per parameter: much more than 20 (R0 had ~6). Build `bin_mix` and grow it.
+- [ ] Data quality: keep edu / math filtered sources, add filters later.
+- [ ] Distillation from an open model. Logit distillation needs the same tokenizer, ours is
+      different, so use sequence-level distillation (train on the teacher's texts and answers).
+      Check the teacher's license first. Stage 3–4.
+- [ ] RL with checkable rewards (math, code tests). Stage 4.
+- [ ] Loops = thinking inside the model, without extra tokens (stage 1 tests this).
+
 ## References — what we take from each
 
 | Work | What it is | What we take | Stage |
