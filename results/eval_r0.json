@@ -1,0 +1,15 @@
+{
+  "loss": 3.9232,
+  "perplexity": 50.56,
+  "bits_per_byte": 1.2979,
+  "tokens": 64636,
+  "bytes": 281858,
+  "bytes_per_token": 4.36,
+  "checkpoint": "checkpoints/v1/r0",
+  "lang": "en",
+  "step": 6000,
+  "val_docs": 50,
+  "device": "mps",
+  "seconds": 4.6,
+  "date": "2026-12-09 10:49"
+}
