@@ -20,9 +20,9 @@ For each source we also save a fixed validation set:
   <out>/val.bin           — all val texts together, for the val loss during training
 
 Needs the Rust tokenizer: uv pip install ./dante_tokenizer
-Run:
-  uv run python prepare_data.py --out data/bin_mix --mb 2000 --mix en=0.6,ru=0.2,code=0.15,math=0.05
-  uv run python prepare_data.py --out data/bin_en --mb 950 --mix en=1          # English only
+Run (from the project root):
+  uv run python scripts/prepare_data.py --out data/bin_mix --mb 2000 --mix en=0.6,ru=0.2,code=0.15,math=0.05
+  uv run python scripts/prepare_data.py --out data/bin_en --mb 950 --mix en=1          # English only
 """
 import argparse
 import json
@@ -32,7 +32,7 @@ from pathlib import Path
 import numpy as np
 
 from dante.data import VAL_DOCS, VAL_SKIP
-from tokenizer.io import load_fast_tokenizer
+from dante.tokenizer import load_fast_tokenizer
 
 BATCH = 256  # how many documents to tokenize at a time
 VAL_DIR = Path("data/val")

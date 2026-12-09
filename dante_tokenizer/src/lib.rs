@@ -2,7 +2,7 @@
 //!
 //! What is inside:
 //! - `pretokenize` — cuts text into pieces (words, numbers, punctuation, spaces)
-//!   with a regex (the rule is stored in tokenizer.json, see tokenizer/pretokenizer.py);
+//!   with a regex (the rule is stored in tokenizer.json, see dante/tokenizer.py);
 //! - `train` — BPE training: picks merges exactly like the Python `train_bpe`
 //!   (including the order when counts are equal), but hundreds of times faster;
 //! - `Tokenizer` — encode / decode, compatible with `tokenizer.json`.
@@ -17,7 +17,7 @@ use std::collections::{BTreeSet, BinaryHeap, HashMap};
 #[cfg(feature = "python")]
 mod python;
 
-/// The v0 rule (PATTERN_V0 in tokenizer/pretokenizer.py). Used when no pattern is given.
+/// The v0 rule (PATTERN_V0 in dante/tokenizer.py). Used when no pattern is given.
 pub const DEFAULT_PATTERN: &str =
     r"'(?:s|t|re|ve|m|ll|d)| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+";
 

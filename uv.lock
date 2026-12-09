@@ -352,8 +352,9 @@ nvtx = [
 [[package]]
 name = "dante-lm"
 version = "0.1.0"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
+    { name = "dante-tokenizer" },
     { name = "datasets" },
     { name = "hf" },
     { name = "huggingface-hub" },
@@ -366,6 +367,7 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
+    { name = "dante-tokenizer", directory = "dante_tokenizer" },
     { name = "datasets", specifier = ">=5.0.1" },
     { name = "hf", specifier = ">=1.32.0" },
     { name = "huggingface-hub", specifier = ">=1.32.0" },
@@ -375,6 +377,11 @@ requires-dist = [
     { name = "safetensors", specifier = ">=0.5" },
     { name = "torch", specifier = ">=2.14.0" },
 ]
+
+[[package]]
+name = "dante-tokenizer"
+version = "0.1.0"
+source = { directory = "dante_tokenizer" }
 
 [[package]]
 name = "datasets"

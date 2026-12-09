@@ -1,16 +1,18 @@
 """
 generate.py — generate text with Dante using the KV cache.
 
-Run: uv run python generate.py checkpoints/v1/r0
+Run (from the project root):
+  uv run python scripts/generate.py checkpoints/v1/r0
+  uv run python scripts/generate.py checkpoints/v1/r2s --loops 2     # loop models: choose T
 An empty line or Ctrl+C exits.
 """
-import sys
+import argparse
 
 import torch
 
 from dante.checkpoint import load
+from dante.tokenizer import load_fast_tokenizer
 from dante.utils import get_device
-from tokenizer.io import load_fast_tokenizer
 
 
 def sample(logits, temperature, top_k):
@@ -24,11 +26,11 @@ def sample(logits, temperature, top_k):
 
 
 @torch.no_grad()
-def generate(model, ids, max_new_tokens=100, temperature=0.8, top_k=40, eos_id=None):
+def generate(model, ids, max_new_tokens=100, temperature=0.8, top_k=40, eos_id=None, n_loops=None):
     device = next(model.parameters()).device
     limit = model.rope_cos.size(0)  # RoPE is not computed past this position
     # prefill: read the whole prompt in one pass and remember K/V
-    logits, cache = model(torch.tensor([ids], device=device), use_cache=True)
+    logits, cache = model(torch.tensor([ids], device=device), use_cache=True, n_loops=n_loops)
     out = list(ids)
     for _ in range(max_new_tokens):
         next_id = sample(logits[0, -1], temperature, top_k)
@@ -41,7 +43,11 @@ def generate(model, ids, max_new_tokens=100, temperature=0.8, top_k=40, eos_id=N
 
 
 def main():
-    run_dir = sys.argv[1] if len(sys.argv) > 1 else "checkpoints/v1/r0"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("run_dir", nargs="?", default="checkpoints/v1/r0")
+    parser.add_argument("--loops", type=int, default=None, help="loop models: T (default: the model's default_loops)")
+    args = parser.parse_args()
+    run_dir = args.run_dir
     device = get_device()
     model, config = load(run_dir, device)
     model.eval()
@@ -57,7 +63,7 @@ def main():
         if not prompt:
             break
         ids = [sp["<BOS>"]] + tok.encode(prompt, add_special=False)
-        out = generate(model, ids, max_new_tokens=120, eos_id=sp["<EOS>"])
+        out = generate(model, ids, max_new_tokens=120, eos_id=sp["<EOS>"], n_loops=args.loops)
         print(tok.decode(out[1:]))  # decode skips special tokens by itself: they have no bytes
 
 

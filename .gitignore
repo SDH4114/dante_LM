@@ -12,6 +12,7 @@ datasets/cache
 dante_tokenizer/target/
 data/bin/
 
-# large local artifacts (weights go to Hugging Face)
-data/bin_v1/
-checkpoints/v1/
+# large local artifacts (weights go to Hugging Face). Small json files in checkpoints/ stay in git.
+data/bin_*/
+checkpoints/**/*.safetensors
+checkpoints/**/optimizer.pt

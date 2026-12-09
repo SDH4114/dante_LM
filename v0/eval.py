@@ -32,7 +32,7 @@ from tokenizer.bpe import encode
 from tokenizer.io import load_tokenizer
 
 VAL_PATH = Path("../data/val_texts.json")  # тексты для проверки, сохраняются один раз
-RESULTS_DIR = Path("../results")
+RESULTS_DIR = Path("../checkpoints/v0")  # results live next to the v0 weights
 N_DOCS = 50      # сколько документов в val-наборе
 SKIP_DOCS = 200  # первые документы fineweb-edu пропускаем: v0 учился на первых 110
 

@@ -1,10 +1,11 @@
 [project]
 name = "dante-lm"
 version = "0.1.0"
-description = "Add your description here"
+description = "Dante: a small language model built from scratch (own tokenizer, architecture and training)"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
+    "dante-tokenizer",
     "datasets>=5.0.1",
     "hf>=1.32.0",
     "huggingface-hub>=1.32.0",
@@ -14,3 +15,16 @@ dependencies = [
     "safetensors>=0.5",
     "torch>=2.14.0",
 ]
+
+# The project is installed as a package (editable), so `import dante` works from
+# any folder — that is what lets the scripts live in scripts/.
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["dante"]
+
+# The Rust tokenizer is built from the local folder (needs Rust installed).
+[tool.uv.sources]
+dante-tokenizer = { path = "dante_tokenizer" }

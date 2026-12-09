@@ -98,8 +98,7 @@ def main():
     for key, value in result.items():
         print(f"{key:24} {value}")
 
-    Path("../results").mkdir(exist_ok=True)
-    out = Path("../results") / f"bench_{Path(path).stem}.json"
+    out = Path("../checkpoints/v0") / f"bench_{Path(path).stem}.json"
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print("saved:", out)
 

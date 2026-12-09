@@ -2,12 +2,15 @@
 train.py — train Dante (run R0 and beyond).
 
 Prepare the data first (see prepare_data.py):
-  uv run python prepare_data.py --out data/bin_mix --mb 2000
+  uv run python scripts/prepare_data.py --out data/bin_mix --mb 2000
 
-Run:
-  uv run python train.py --run r0 --steps 6000                         # English data (data/bin_v1)
-  uv run python train.py --run r1 --steps 6000 --data data/bin_mix     # mixed data
-  uv run python train.py --run r0 --steps 6000 --resume                # continue an interrupted run
+Run (from the project root):
+  uv run python scripts/train.py --run r0 --steps 6000                       # English data (data/bin_v1)
+  uv run python scripts/train.py --run r2s --preset r2 --steps 2000          # stage 1: loops
+  uv run python scripts/train.py --run r0 --steps 6000 --resume              # continue an interrupted run
+
+Loops: with a loop preset (r2, r4) every step picks a random T from 1 to max_loops,
+so the model learns to work with any number of loops. Val loss uses default_loops.
 
 What happens in one step:
   1. take micro_batch random pieces of context_size tokens from train.bin;
@@ -43,8 +46,14 @@ def make_optimizer(model, lr, weight_decay):
     # Weight decay slowly pulls weights toward zero so they do not grow too big.
     # Apply it only to matrices (2+ dimensions), not to RMSNorm scales:
     # shrinking scales toward zero hurts. GPT-2, Llama and nanoGPT do the same.
-    decay = [p for p in model.parameters() if p.dim() >= 2]
-    no_decay = [p for p in model.parameters() if p.dim() < 2]
+    # Memory tables are excluded too: a rare n-gram's row is used rarely, and decay
+    # would wipe it out between uses.
+    decay, no_decay = [], []
+    for name, p in model.named_parameters():
+        if p.dim() >= 2 and "memory.tables" not in name:
+            decay.append(p)
+        else:
+            no_decay.append(p)
     groups = [{"params": decay, "weight_decay": weight_decay}, {"params": no_decay, "weight_decay": 0.0}]
     return torch.optim.AdamW(groups, lr=lr, betas=(0.9, 0.95), eps=1e-8)
 
@@ -59,7 +68,7 @@ def evaluate(model, val_tokens, args, device, autocast):
     for _ in range(args.eval_batches):
         x, y = get_batch(val_tokens, args.micro_batch, model.cfg.context_size, device, rng)
         with autocast():
-            logits = model(x)
+            logits = model(x, n_loops=args.eval_loops)  # None = the model's default_loops
         total += F.cross_entropy(logits.float().view(-1, logits.size(-1)), y.reshape(-1)).item()
     model.train()
     return total / args.eval_batches
@@ -68,7 +77,7 @@ def evaluate(model, val_tokens, args, device, autocast):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--run", required=True, help="run name: weights go to checkpoints/v1/<run>/")
-    p.add_argument("--preset", default="r0-10m", help="model size from dante/config.py: tiny, r0-10m, r0-25m")
+    p.add_argument("--preset", default="r0", help="model from dante/config.py: r0, r1, r2, r3, r4, tiny, ...")
     p.add_argument("--data", default="data/bin_v1")
     p.add_argument("--steps", type=int, default=6000)
     p.add_argument("--micro-batch", type=int, default=4)
@@ -84,6 +93,7 @@ def main():
     p.add_argument("--dtype", default="fp32", choices=["fp32", "bf16"], help="bf16: faster and less memory, if the device supports it")
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--resume", action="store_true", help="continue run --run from its last save")
+    p.add_argument("--eval-loops", type=int, default=None, help="loops for the val loss (default: the model's default_loops)")
     args = p.parse_args()
 
     torch.manual_seed(args.seed)
@@ -124,13 +134,18 @@ def main():
 
     tokens_per_step = args.micro_batch * args.grad_accum * cfg.context_size
     print(f"Device: {device} | dtype: {args.dtype}")
-    print(f"Parameters: {model.num_params() / 1e6:.1f}M total, {model.num_params(True) / 1e6:.1f}M without embeddings")
+    print(f"Parameters: {model.num_params() / 1e6:.1f}M total, {model.num_params(True, True) / 1e6:.1f}M in blocks")
+    if model.memory is not None:
+        print(f"Memory tables: {(model.num_params() - model.num_params(False, True)) / 1e6:.1f}M (cheap: only a few rows are read per token)")
+    if cfg.has_loops:
+        print(f"Loops: {cfg.n_prelude} + {cfg.n_core} x T + {cfg.n_coda} blocks, T random 1..{cfg.max_loops} in training, {cfg.default_loops} for eval")
     print(f"Data: train {len(train_tokens) / 1e6:.1f}M tokens, val {len(val_tokens) / 1e6:.2f}M")
     print(f"Tokens per step: {tokens_per_step}, whole run: {tokens_per_step * args.steps / 1e6:.0f}M "
           f"(~{tokens_per_step * args.steps / len(train_tokens):.1f} passes over the data)")
 
     train_info = lambda step: {"step": step, "preset": args.preset, "args": vars(args), "data_meta": meta, "history": history}
     rng = np.random.default_rng(args.seed + start_step)  # on --resume: new windows, not the same ones
+    loop_rng = random.Random(args.seed + start_step)       # random T for loop models
     model.train()
     t0 = time.time()
 
@@ -141,10 +156,11 @@ def main():
 
         optimizer.zero_grad(set_to_none=True)
         loss_sum = 0.0
+        n_loops = model.sample_loops(loop_rng)  # one T for the whole step
         for _ in range(args.grad_accum):
             x, y = get_batch(train_tokens, args.micro_batch, cfg.context_size, device, rng)
             with autocast():
-                logits = model(x)
+                logits = model(x, n_loops=n_loops)
             # .float(): the loss is always computed in 32 bits — in 16 it is inaccurate
             loss = F.cross_entropy(logits.float().view(-1, cfg.vocab_size), y.reshape(-1))
             # Divide by grad_accum: the sum of gradients = the gradient of the MEAN loss of the big batch
@@ -157,6 +173,8 @@ def main():
 
         train_loss = loss_sum / args.grad_accum
         record = {"step": step, "train_loss": round(train_loss, 4), "lr": lr, "grad_norm": round(grad_norm, 3)}
+        if cfg.has_loops:
+            record["loops"] = n_loops  # train loss jumps with T: few loops = higher loss
 
         last = step == args.steps - 1
         if step % args.eval_every == 0 or last:

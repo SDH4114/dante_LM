@@ -13,8 +13,9 @@ What it does:
 The old v0 script lives in v0/train_tokenizer.py.
 
 Needs the Rust tokenizer: uv pip install ./dante_tokenizer
-Run: uv run python train_tokenizer.py --out tokenizer/new.json             (~600 MB of text)
-     uv run python train_tokenizer.py --mb 50 --out tokenizer/test.json    (quick trial)
+Run (from the project root):
+     uv run python scripts/train_tokenizer.py --out tokenizer/new.json             (~600 MB of text)
+     uv run python scripts/train_tokenizer.py --mb 50 --out tokenizer/test.json    (quick trial)
 """
 import argparse
 import json
@@ -24,7 +25,7 @@ from pathlib import Path
 import dante_tokenizer
 from datasets import load_dataset
 
-from tokenizer.pretokenizer import PATTERN_V1
+from dante.tokenizer import PATTERN_V1
 
 VOCAB_SIZE = 65_536   # 2^16: a token id fits in uint16 (2 bytes)
 N_SPECIAL = 256       # the last 256 ids are special tokens

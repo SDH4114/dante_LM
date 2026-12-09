@@ -98,9 +98,8 @@ def main():
     path = save_checkpoint(f"../checkpoints/v0/runs/{run_name}.pt", model, arch, optimizer=optimizer, step=cfg["total_steps"], extra={"train_config": cfg})
     print("Model saved:", path)
 
-    # История loss — для графиков и сравнения запусков
-    Path("../results").mkdir(exist_ok=True)
-    log_path = Path("../results") / f"train_{run_name}.json"
+    # История loss — для графиков и сравнения запусков (лежит рядом с весами)
+    log_path = Path("../checkpoints/v0/runs") / f"train_{run_name}.json"
     log_path.write_text(json.dumps({"config": cfg, "history": history}, indent=1), encoding="utf-8")
     print("Log saved:", log_path)
 
